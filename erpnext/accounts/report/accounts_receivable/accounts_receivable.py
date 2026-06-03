@@ -15,6 +15,8 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_dimension_with_children,
 )
 from erpnext.accounts.report.financial_statements import get_cost_centers_with_children
+from erpnext.accounts.report.utils import add_party_name_column
+from erpnext.accounts.report.utils import show_party_name as _show_party_name
 from erpnext.accounts.utils import (
 	build_qb_match_conditions,
 	get_advance_payment_doctypes,
@@ -41,7 +43,6 @@ from erpnext.accounts.utils import (
 def execute(filters=None):
 	args = {
 		"account_type": "Receivable",
-		"naming_by": ["Selling Settings", "cust_master_name"],
 	}
 	return ReceivablePayableReport(filters).run(args)
 
@@ -74,7 +75,8 @@ class ReceivablePayableReport:
 	def run(self, args):
 		self.filters.update(args)
 		self.set_defaults()
-		self.party_naming_by = frappe.db.get_single_value(args.get("naming_by")[0], args.get("naming_by")[1])
+		self.current_party_type = self.party_type[0] if len(self.party_type) == 1 else None
+		self.show_party_name = _show_party_name(self.current_party_type)
 		self.get_columns()
 		self.get_data()
 		self.get_chart_data()
@@ -1128,7 +1130,7 @@ class ReceivablePayableReport:
 			fieldtype="Dynamic Link",
 			options="party_type",
 			width=180,
-			sticky=(self.party_naming_by not in ["Naming Series", "Auto Name"]),
+			sticky=(not self.show_party_name),
 		)
 		if self.account_type == "Receivable":
 			label = _("Receivable Account")
@@ -1146,18 +1148,14 @@ class ReceivablePayableReport:
 			sticky=True,
 		)
 
-		if self.party_naming_by == "Naming Series":
-			if self.account_type == "Payable":
-				label = _("Supplier Name")
-				fieldname = "supplier_name"
-			else:
-				label = _("Customer Name")
-				fieldname = "customer_name"
-			self.add_column(
-				label=label,
-				fieldname=fieldname,
-				fieldtype="Data",
-				sticky=True,
+		if self.show_party_name:
+			add_party_name_column(
+				self.columns,
+				party_type=self.current_party_type,
+				fieldname=f"{self.current_party_type.lower()}_name"
+				if self.current_party_type
+				else "party_name",
+				column_overrides={"sticky": True},
 			)
 
 		if self.account_type == "Receivable":
