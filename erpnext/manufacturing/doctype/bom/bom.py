@@ -862,7 +862,7 @@ class BOM(WebsiteGenerator):
 
 				self.append("items", row)
 
-		self.save()
+		# self.save()
 
 	def is_sub_assembly_item(self, item_code):
 		if not self.operations:
