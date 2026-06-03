@@ -11,4 +11,11 @@ frappe.listview_settings["Supplier"] = {
 			return [__("Active"), "green", "disabled,=,0|on_hold,=,0|is_frozen,=,0"];
 		}
 	},
+
+	onload(listview) {
+		listview.page.add_menu_item(__("Import Suppliers"), () => {
+			window.localStorage.setItem("party_import_prefill", "Supplier");
+			frappe.set_route("party-import-wizard");
+		});
+	},
 };
