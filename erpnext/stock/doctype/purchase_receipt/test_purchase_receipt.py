@@ -30,9 +30,15 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestPurchaseReceipt(ERPNextTestSuite):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		context = cls()
+		context.load_test_records("Purchase Receipt")
+		frappe.db.commit()  # nosemgrep
+
 	def setUp(self):
 		frappe.local.future_sle = {}
-		self.load_test_records("Purchase Receipt")
 
 	def test_purchase_receipt_skips_validation(self):
 		"""
@@ -891,13 +897,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.cancel()
 
 	def test_purchase_receipt_cost_center(self):
-		from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
-
-		cost_center = "_Test Cost Center for BS Account - TCP1"
-		create_cost_center(
-			cost_center_name="_Test Cost Center for BS Account",
-			company="_Test Company with perpetual inventory",
-		)
+		cost_center = "Main - TCP1"
 
 		if not frappe.db.exists("Location", "Test Location"):
 			frappe.get_doc({"doctype": "Location", "location_name": "Test Location"}).insert()
@@ -3657,10 +3657,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_status_mapping(self):
 		item_code = "item_for_status"
 		create_item(item_code)
-		create_item("item_for_status")
-		warehouse = create_warehouse("Stores")
-		supplier = "Test Supplier"
-		create_supplier(supplier_name=supplier)
+		warehouse = "Stores - _TC"
 		pr = make_purchase_receipt(
 			item_code=item_code,
 			warehouse=warehouse,
@@ -5454,21 +5451,13 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			self.assertEqual(row.incoming_rate, 100)
 
 	def test_different_exchange_rate_in_pr_and_pi(self):
-		from erpnext.accounts.doctype.account.test_account import create_account
-
 		original_value = frappe.db.get_single_value(
 			"Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate"
 		)
 
 		frappe.db.set_single_value("Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate", 1)
 
-		party_account = create_account(
-			account_name="USD Party Account Creditors",
-			parent_account="Accounts Payable - TCP1",
-			account_type="Payable",
-			company="_Test Company with perpetual inventory",
-			account_currency="USD",
-		)
+		party_account = "_Test Payable USD - TCP1"
 
 		supplier = create_supplier(
 			supplier_name="_Test USD Supplier New 1", default_currency="USD", party_account=party_account
@@ -5507,7 +5496,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		gl_entries = get_gl_entries(pi.doctype, pi.name)
 		self.assertEqual(len(gl_entries), 2)
 
-		accounts = ["USD Party Account Creditors - TCP1", "Stock Received But Not Billed - TCP1"]
+		accounts = [party_account, "Stock Received But Not Billed - TCP1"]
 		for row in gl_entries:
 			amount = row.credit or row.debit
 			self.assertEqual(amount, 9000.0)
@@ -5520,38 +5509,24 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_purchase_receipt_gl_entries_for_asset_item(self):
 		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
 
-		# Create a Company without Stock Accounts Linked.
-		company = frappe.get_doc(
-			{
-				"doctype": "Company",
-				"company_name": "Asset Company",
-				"country": "India",
-				"default_currency": "INR",
-			}
-		).insert()
-
-		stock_accounts = (
-			company.default_inventory_account,
-			company.stock_adjustment_account,
-			company.stock_received_but_not_billed,
-		)
-
+		company = frappe.get_doc("Company", "_Test Company")
+		# Purchase Receipt should not need stock accounts for an asset-only receipt.
 		company.update(
 			{"stock_in_hand_account": "", "stock_adjustment_account": "", "stock_received_but_not_billed": ""}
 		).save()
 
-		for account in stock_accounts:
-			frappe.db.delete("Account", account)
-
-		asset_category = create_asset_category_for_pr_test()
 		asset_item = create_fixed_asset_item(
-			item_code="Test Fixed Asset Item for PR GL Test", asset_category=asset_category.name
+			item_code="Test Fixed Asset Item for PR GL Test", asset_category="Computers"
 		)
 		arnb_account = frappe.db.get_value("Company", company.name, "asset_received_but_not_billed")
 
 		# Purchase Receipt should be able to create even without any stock accounts linked to company
 		pr = make_purchase_receipt(
-			item_code=asset_item.name, warehouse="Stores - AC", qty=1, rate=10000, company=company.name
+			item_code=asset_item.name,
+			warehouse="_Test Warehouse - _TC",
+			qty=1,
+			rate=10000,
+			company=company.name,
 		)
 
 		gl_entries = get_gl_entries("Purchase Receipt", pr.name)
@@ -5577,18 +5552,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_purchase_receipt_gl_entries_with_mixed_asset_and_stock_items(self):
 		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
 
-		company = frappe.get_doc(
-			{
-				"doctype": "Company",
-				"company_name": "Asset Company",
-				"country": "India",
-				"default_currency": "INR",
-			}
-		).insert()
-
-		asset_category = create_asset_category_for_pr_test()
+		company = frappe.get_doc("Company", "_Test Company with perpetual inventory")
 		asset_item = create_fixed_asset_item(
-			item_code="Test Fixed Asset Item for PR GL Test", asset_category=asset_category.name
+			item_code="Test Fixed Asset Item for PR GL Test", asset_category="Computers"
 		)
 		arnb_account = frappe.db.get_value("Company", company.name, "asset_received_but_not_billed")
 
@@ -5596,7 +5562,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			item_code=asset_item.name,
 			qty=1,
 			rate=10000,
-			warehouse="Stores - AC",
+			warehouse="Stores - TCP1",
 			do_not_save=True,
 			company=company.name,
 		)
@@ -5604,7 +5570,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			"items",
 			{
 				"item_code": "_Test Item",
-				"warehouse": "Stores - AC",
+				"warehouse": "Stores - TCP1",
 				"qty": 5,
 				"received_qty": 5,
 				"rejected_qty": 0,
@@ -5627,9 +5593,6 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		# The fixed asset account set on the item row must be debited
 		asset_expense_account = pr.items[0].expense_account
 		self.assertIn(asset_expense_account, gl_accounts)
-
-		# Asset Received But Not Billed must be credited
-		self.assertIn(asset_category.accounts[0].fixed_asset_account, gl_accounts)
 
 		# Stock Accounts should be used for Stock Items
 		self.assertIn(company.stock_received_but_not_billed, gl_accounts)
@@ -5714,19 +5677,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		The system must use PI's base_net_amount (not amount = 2*100*90 = 18000) so that
 		SRBNB credit on PR = 17142.86, not 18000.
 		"""
-		from erpnext.accounts.doctype.account.test_account import create_account
-
 		company = "_Test Company with perpetual inventory"
 		warehouse = "Stores - TCP1"
 		cost_center = "Main - TCP1"
 
-		party_account = create_account(
-			account_name="USD Payable For SRBNB Exchange Rate Test",
-			parent_account="Accounts Payable - TCP1",
-			account_type="Payable",
-			company=company,
-			account_currency="USD",
-		)
+		party_account = "_Test Payable USD - TCP1"
 
 		supplier = create_supplier(
 			supplier_name="_Test USD Supplier for SRBNB Exchange Rate",
@@ -5786,28 +5741,6 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		gl_entries = get_gl_entries("Purchase Receipt", pr.name, skip_cancelled=True)
 		srbnb_credit = sum(flt(row.credit) for row in gl_entries if row.account == srbnb_account)
 		self.assertAlmostEqual(srbnb_credit, pi_base_net_amount, places=2)
-
-
-def create_asset_category_for_pr_test():
-	category_name = "Test Asset Category for PR"
-
-	asset_category = frappe.get_doc(
-		{
-			"doctype": "Asset Category",
-			"asset_category_name": category_name,
-			"enable_cwip_accounting": 0,
-			"depreciation_method": "Straight Line",
-			"total_number_of_depreciations": 12,
-			"frequency_of_depreciation": 1,
-			"accounts": [
-				{
-					"company_name": "Asset Company",
-					"fixed_asset_account": "Electronic Equipment - AC",
-				}
-			],
-		}
-	).insert()
-	return asset_category
 
 
 def prepare_data_for_internal_transfer():

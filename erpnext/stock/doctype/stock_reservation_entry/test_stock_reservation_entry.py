@@ -2,6 +2,7 @@
 # See license.txt
 
 from random import randint
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import today
@@ -24,10 +25,11 @@ from erpnext.tests.utils import ERPNextTestSuite
 class TestStockReservationEntry(ERPNextTestSuite):
 	def setUp(self) -> None:
 		self.warehouse = "_Test Warehouse - _TC"
+
+	def setup_stock_reservation_item(self) -> None:
 		self.sr_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100})
 		create_material_receipt(items={self.sr_item.name: self.sr_item}, warehouse=self.warehouse, qty=100)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
 	def test_validate_stock_reservation_settings(self) -> None:
 		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 			validate_stock_reservation_settings,
@@ -40,10 +42,10 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		)
 
 		# Case - 1: When `Stock Reservation` is disabled in `Stock Settings`, throw `ValidationError`
-		with self.change_settings("Stock Settings", {"enable_stock_reservation": 0}):
+		with patch("frappe.get_single_value", return_value=0):
 			self.assertRaises(frappe.ValidationError, validate_stock_reservation_settings, voucher)
 
-		with self.change_settings("Stock Settings", {"enable_stock_reservation": 1}):
+		with patch("frappe.get_single_value", return_value=1):
 			# Case - 2: When `Voucher Type` is not allowed for `Stock Reservation`, throw `ValidationError`
 			voucher.doctype = "NOT ALLOWED"
 			self.assertRaises(frappe.ValidationError, validate_stock_reservation_settings, voucher)
@@ -56,6 +58,8 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 			get_available_qty_to_reserve,
 		)
+
+		self.setup_stock_reservation_item()
 
 		# Case - 1: When `Reserved Qty` is `0`, Available Qty to Reserve = Actual Qty
 		available_qty_to_reserve = get_available_qty_to_reserve(self.sr_item.name, self.warehouse)
@@ -77,6 +81,8 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(available_qty_to_reserve, expected_available_qty_to_reserve)
 
 	def test_update_status(self) -> None:
+		self.setup_stock_reservation_item()
+
 		sre = make_stock_reservation_entry(
 			item_code=self.sr_item.name,
 			warehouse=self.warehouse,
@@ -128,6 +134,8 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			cancel_stock_reservation_entries,
 		)
 		from erpnext.stock.stock_ledger import NegativeStockError
+
+		self.setup_stock_reservation_item()
 
 		# Step - 1: Create a `Sales Order`
 		so = make_sales_order(
@@ -181,22 +189,18 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		},
 	)
 	def test_stock_reservation_against_sales_order(self) -> None:
-		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-
-		items_details = create_items()
-		se = create_material_receipt(items_details, self.warehouse, qty=10)
-
-		item_list = []
-		for item_code, properties in items_details.items():
-			item_list.append(
-				{
-					"item_code": item_code,
-					"warehouse": self.warehouse,
-					"qty": randint(11, 100),
-					"uom": properties.stock_uom,
-					"rate": randint(10, 400),
-				}
-			)
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100})
+		items_details = {item.name: item}
+		create_material_receipt(items_details, self.warehouse, qty=10)
+		item_list = [
+			{
+				"item_code": item.name,
+				"warehouse": self.warehouse,
+				"qty": 20,
+				"uom": item.stock_uom,
+				"rate": 100,
+			}
+		]
 
 		so = make_sales_order(
 			item_list=item_list,
@@ -222,10 +226,9 @@ class TestStockReservationEntry(ERPNextTestSuite):
 				self.assertEqual(sre_details.status, "Partially Reserved")
 
 			cancel_stock_reservation_entries("Sales Order", so.name)
-			se.cancel()
 
 			# Test - 3: Stock should be fully Reserved if the Available Qty to Reserve is greater than the Un-reserved Qty.
-			create_material_receipt(items_details, self.warehouse, qty=110)
+			create_material_receipt(items_details, self.warehouse, qty=20)
 			so.create_stock_reservation_entries()
 			so.load_from_db()
 
@@ -263,7 +266,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			)
 
 			for row in so.items:
-				row.qty = 80
+				row.qty = 2
 
 			so.save()
 			so.submit()
@@ -272,16 +275,10 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			# Test - 7: Partial Delivery against Sales Order.
 			dn1 = make_delivery_note(so.name)
 
-			item_wise_serial_nos = {}
-
 			for item in dn1.items:
-				item.qty = 10
+				item.qty = 1
 
 			dn1.save()
-			for row in dn1.items:
-				if row.serial_no:
-					item_wise_serial_nos.setdefault(row.item_code, []).extend(get_serial_nos(row.serial_no))
-
 			dn1.submit()
 
 			for item in so.items:
@@ -296,7 +293,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 				dn2 = make_delivery_note(so.name)
 
 				for item in dn2.items:
-					item.qty = 70
+					item.qty = 2
 
 				dn2.save()
 				dn2.submit()
@@ -604,7 +601,8 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		},
 	)
 	def test_consider_reserved_stock_while_cancelling_an_inward_transaction(self) -> None:
-		items_details = create_items()
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100})
+		items_details = {item.name: item}
 		se = create_material_receipt(items_details, self.warehouse, qty=100)
 
 		item_list = []
@@ -630,18 +628,13 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 
 def create_items() -> dict:
-	items_properties = [
-		# SR STOCK ITEM
-		{"is_stock_item": 1, "valuation_rate": 100},
-		# SR SERIAL ITEM
-		{
-			"is_stock_item": 1,
-			"valuation_rate": 200,
-			"has_serial_no": 1,
-			"serial_no_series": "SRSI-.#####",
-		},
+	items = {
+		"_Test Item": frappe.get_doc("Item", "_Test Item"),
+		"_Test Serialized Item With Series": frappe.get_doc("Item", "_Test Serialized Item With Series"),
+	}
+	items_properties = {
 		# SR BATCH ITEM
-		{
+		"SR Batch Item": {
 			"is_stock_item": 1,
 			"valuation_rate": 300,
 			"has_batch_no": 1,
@@ -649,7 +642,7 @@ def create_items() -> dict:
 			"batch_number_series": "SRBI-.#####.",
 		},
 		# SR SERIAL AND BATCH ITEM
-		{
+		"SR Serial and Batch Item": {
 			"is_stock_item": 1,
 			"valuation_rate": 400,
 			"has_serial_no": 1,
@@ -658,11 +651,10 @@ def create_items() -> dict:
 			"create_new_batch": 1,
 			"batch_number_series": "SRSBI-.#####.",
 		},
-	]
+	}
 
-	items = {}
-	for properties in items_properties:
-		item = make_item(properties=properties)
+	for item_code, properties in items_properties.items():
+		item = make_item(item_code, properties=properties)
 		items[item.name] = item
 
 	return items

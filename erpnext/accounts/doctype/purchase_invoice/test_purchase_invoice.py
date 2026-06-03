@@ -1132,10 +1132,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(pi_doc.outstanding_amount, 0)
 
 	def test_purchase_invoice_with_cost_center(self):
-		from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
-
-		cost_center = "_Test Cost Center for BS Account - _TC"
-		create_cost_center(cost_center_name="_Test Cost Center for BS Account", company="_Test Company")
+		cost_center = "_Test Cost Center - _TC"
 
 		pi = make_purchase_invoice_against_cost_center(cost_center=cost_center, credit_to="Creditors - _TC")
 		self.assertEqual(pi.cost_center, cost_center)
@@ -1224,9 +1221,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			self.assertEqual(expected_values[gle.account]["project"], gle.project)
 
 	def test_deferred_expense_via_journal_entry(self):
-		deferred_account = create_account(
-			account_name="Deferred Expense", parent_account="Current Assets - _TC", company="_Test Company"
-		)
+		deferred_account = "Deferred Expense - _TC"
 
 		acc_settings = frappe.get_doc("Accounts Settings", "Accounts Settings")
 		acc_settings.book_deferred_entries_via_journal_entry = 1
@@ -2218,12 +2213,8 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 		dim.save()
 
-		branch1 = frappe.new_doc("Branch")
-		branch1.branch = "Location 1"
-		branch1.insert(ignore_if_duplicate=True)
-		branch2 = frappe.new_doc("Branch")
-		branch2.branch = "Location 2"
-		branch2.insert(ignore_if_duplicate=True)
+		branch1 = create_branch("Location 1")
+		branch2 = create_branch("Location 2")
 
 		pi = make_purchase_invoice(
 			company="_Test Company",
@@ -3063,6 +3054,9 @@ def check_gl_entries(
 def create_tax_witholding_category(category_name, company, account):
 	from erpnext.accounts.utils import get_fiscal_year
 
+	if frappe.db.exists("Tax Withholding Category", category_name):
+		return frappe.get_doc("Tax Withholding Category", category_name)
+
 	fiscal_year = get_fiscal_year(date=nowdate())
 
 	return frappe.get_doc(
@@ -3081,7 +3075,17 @@ def create_tax_witholding_category(category_name, company, account):
 				}
 			],
 		}
-	).insert(ignore_if_duplicate=True)
+	).insert()
+
+
+def create_branch(branch):
+	if frappe.db.exists("Branch", branch):
+		return frappe.get_doc("Branch", branch)
+
+	doc = frappe.new_doc("Branch")
+	doc.branch = branch
+	doc.insert()
+	return doc
 
 
 def unlink_payment_on_cancel_of_invoice(enable=1):
