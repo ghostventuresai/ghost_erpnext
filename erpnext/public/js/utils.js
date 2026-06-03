@@ -1098,6 +1098,7 @@ erpnext.utils.map_current_doc = function (opts) {
 			read_only_setters: opts.read_only_setters,
 			data_fields: data_fields,
 			get_query: opts.get_query,
+			query_filters_as_dict: opts.query_filters_as_dict,
 			add_filters_group: 1,
 			allow_child_item_selection: opts.allow_child_item_selection,
 			child_fieldname: opts.child_fieldname,
